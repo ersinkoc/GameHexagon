@@ -1,0 +1,14 @@
+{
+  "name": "hexagon-puzzle-game",
+  "version": "1.0.0",
+  "description": "3D hexagonal grid-based color-matching puzzle game",
+  "main": "index.html",
+  "scripts": {
+    "start": "python -m http.server 8000",
+    "dev": "live-server"
+  },
+  "keywords": ["game", "puzzle", "threejs", "hexagon"],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {}
+}
