@@ -1,3 +1,8 @@
+import { SoundManager } from './SoundManager.js';
+import { PowerUpSystem } from './PowerUpSystem.js';
+import { AchievementSystem } from './AchievementSystem.js';
+import { ChallengeSystem } from './ChallengeSystem.js';
+
 export class GameController {
     constructor(hexGrid, colorQueue, uiManager, effectsManager) {
         this.hexGrid = hexGrid;
@@ -6,11 +11,24 @@ export class GameController {
         this.effectsManager = effectsManager;
         this.game = null; // Will be set by main game
         
+        // Initialize new systems
+        this.soundManager = new SoundManager();
+        this.achievementSystem = new AchievementSystem(this);
+        this.challengeSystem = new ChallengeSystem(this);
+        this.powerUpSystem = null; // Will be initialized after scene is set
+        
         this.score = 0;
         this.highScore = parseInt(localStorage.getItem('hexagonHighScore') || '0');
         this.combo = 0;
         this.maxCombo = 0;
         this.stacksCleared = 0;
+        this.level = 1;
+        this.levelProgress = 0;
+        this.levelThreshold = 500;
+        this.scoreMultiplier = 1;
+        this.timeFrozen = false;
+        this.perfectStreak = 0;
+        this.isProcessingTimeout = false; // Guard against multiple timeout calls
         
         this.gameTime = 300;
         this.placementTime = 21;
@@ -20,6 +38,13 @@ export class GameController {
         this.isPaused = false;
         this.difficulty = 'normal';
         
+        // Initialize power-up system after scene is available
+        setTimeout(() => {
+            if (this.hexGrid && this.hexGrid.scene) {
+                this.powerUpSystem = new PowerUpSystem(this.hexGrid.scene, this.hexGrid, this);
+            }
+        }, 100);
+        
         this.difficultySettings = {
             easy: { gameTime: 420, placementTime: 25, gridSize: 5 },
             normal: { gameTime: 300, placementTime: 21, gridSize: 7 },
@@ -28,6 +53,28 @@ export class GameController {
         
         this.setupEventListeners();
         this.hexGrid.onStackCleared = this.onStackCleared.bind(this);
+        
+        // DEBUG: Add test functions
+        window.testTimeout = () => {
+            console.log('[TEST] Simulating timeout scenario');
+            this.currentPlacementTime = 0.1;
+            console.log('[TEST] Set currentPlacementTime to 0.1, should trigger autoPlaceColors in 100ms');
+        };
+        
+        window.testQueueComplete = () => {
+            console.log('[TEST] Simulating queue completion');
+            this.colorQueue.pieces = []; // Empty the queue
+            this.addQueueCompletionPenalty();
+        };
+        
+        window.testColors = () => {
+            console.log('[TEST] Testing color system');
+            console.log('ColorQueue colors:', this.colorQueue.colors);
+            console.log('ColorQueue values:', this.colorQueue.colorValues);
+            console.log('HexGrid colors:', this.hexGrid.colors);
+            this.colorQueue.generateQueue();
+            this.updateQueueDisplay();
+        };
     }
     
     setupEventListeners() {
@@ -42,8 +89,11 @@ export class GameController {
         document.getElementById('difficulty-btn').addEventListener('click', () => this.cycleDifficulty());
         
         document.getElementById('sound-btn').addEventListener('click', () => {
-            this.soundEnabled = !this.soundEnabled;
+            this.soundEnabled = this.soundManager.toggle();
             this.updateSoundButton();
+            if (this.soundEnabled && this.gameState === 'playing') {
+                this.soundManager.playBackgroundMusic();
+            }
         });
     }
     
@@ -60,6 +110,21 @@ export class GameController {
         this.combo = 0;
         this.maxCombo = 0;
         this.stacksCleared = 0;
+        this.level = 1;
+        this.levelProgress = 0;
+        this.scoreMultiplier = 1;
+        this.timeFrozen = false;
+        this.perfectStreak = 0;
+        
+        // Reset achievements for new game
+        if (this.achievementSystem) {
+            this.achievementSystem.reset();
+        }
+        
+        // Start background music
+        if (this.soundEnabled && this.soundManager) {
+            this.soundManager.playBackgroundMusic();
+        }
         
         const settings = this.difficultySettings[this.difficulty];
         this.gameTime = settings.gameTime;
@@ -74,6 +139,7 @@ export class GameController {
         this.uiManager.updateScore(this.score);
         this.uiManager.updateHighScore(this.highScore);
         this.uiManager.updateTimer(this.gameTime);
+        this.uiManager.updateLevel(this.level);
         
         this.colorQueue.generateQueue();
         this.updateQueueDisplay();
@@ -84,25 +150,26 @@ export class GameController {
     
     initializeBoard() {
         const totalHexagons = this.hexGrid.hexagons.size;
-        const initialPieces = Math.floor(totalHexagons * 0.35);
+        const initialPieces = Math.floor(totalHexagons * 0.4); // Start with 40% filled
         const colors = Object.keys(this.hexGrid.colors);
         
-        for (let i = 0; i < initialPieces; i++) {
-            const emptyHex = this.hexGrid.getRandomEmptyHex();
-            if (emptyHex) {
-                const randomColor = colors[Math.floor(Math.random() * colors.length)];
-                const layers = Math.floor(Math.random() * 3) + 1;
-                
-                for (let j = 0; j < layers; j++) {
-                    this.hexGrid.addColorPiece(emptyHex.q, emptyHex.r, randomColor);
-                }
+        // Create a more balanced initial distribution
+        const hexArray = Array.from(this.hexGrid.hexagons.values());
+        const shuffled = hexArray.sort(() => Math.random() - 0.5).slice(0, initialPieces);
+        
+        shuffled.forEach(hex => {
+            const randomColor = colors[Math.floor(Math.random() * colors.length)];
+            const layers = Math.floor(Math.random() * 3) + 1;
+            
+            for (let j = 0; j < layers; j++) {
+                this.hexGrid.addColorPiece(hex.q, hex.r, randomColor);
             }
-        }
+        });
     }
     
     startGameTimer() {
         this.gameTimerInterval = setInterval(() => {
-            if (this.isPaused || this.gameState !== 'playing') return;
+            if (this.isPaused || this.gameState !== 'playing' || this.timeFrozen) return;
             
             this.gameTime--;
             this.uiManager.updateTimer(this.gameTime);
@@ -116,108 +183,152 @@ export class GameController {
             if (this.gameTime <= 0) {
                 this.endGame();
             }
+            
+            // Boss events at specific times - DISABLED during testing
+            // Commenting out to prevent extra hexagons during timeout debugging
+            /*
+            if (this.gameTime === 240) { // 4 minutes
+                this.triggerBossEvent('storm');
+            } else if (this.gameTime === 120) { // 2 minutes
+                this.triggerBossEvent('lightning');
+            } else if (this.gameTime === 60) { // 1 minute
+                this.triggerBossEvent('chaos');
+            }
+            */
         }, 1000);
     }
     
     startPlacementTimer() {
         this.placementTimerInterval = setInterval(() => {
-            if (this.isPaused || this.gameState !== 'playing') return;
+            if (this.isPaused || this.gameState !== 'playing' || this.timeFrozen) return;
             
             this.currentPlacementTime -= 0.1;
             this.uiManager.updatePlacementTimer(this.currentPlacementTime, this.placementTime);
             
             if (this.currentPlacementTime <= 0) {
+                console.log('[DEBUG] Placement timer expired - forcing queue completion with penalty');
                 this.autoPlaceColors();
             }
         }, 100);
     }
     
     autoPlaceColors() {
-        if (this.colorQueue.pieces.length > 0) {
-            this.colorQueue.autoPlace(this.hexGrid);
-            this.combo = 0;
-            this.uiManager.hideCombo();
+        // GUARD: Prevent multiple simultaneous calls
+        if (this.isProcessingTimeout) {
+            console.log('[DEBUG] autoPlaceColors already processing, ignoring call');
+            return;
+        }
+        this.isProcessingTimeout = true;
+        
+        console.log('[DEBUG] Timer expired - queue completed, adding 7 penalty hexagons');
+        
+        // Clear combo and perfect streak
+        this.combo = 0;
+        this.uiManager.hideCombo();
+        this.perfectStreak = 0;
+        
+        // Add exactly 7 penalty hexagons when queue is completed
+        const colors = Object.keys(this.hexGrid.colors);
+        const PENALTY_COUNT = 7;
+        
+        console.log('[DEBUG] Adding exactly', PENALTY_COUNT, 'penalty hexagons for queue completion');
+        
+        // Show notification
+        this.effectsManager.createFloatingText("QUEUE COMPLETED! +7 HEXAGONS", 0, 2, 0, 0xffaa00);
+        this.uiManager.showRainNotification();
+        
+        // Place exactly 7 hexagons as penalty for not completing queue in time
+        let placedCount = 0;
+        for (let i = 0; i < PENALTY_COUNT; i++) {
+            setTimeout(() => {
+                const availableHex = this.hexGrid.getRandomAvailableHex();
+                if (availableHex) {
+                    const randomColor = colors[Math.floor(Math.random() * colors.length)];
+                    const piece = this.hexGrid.addColorPiece(availableHex.q, availableHex.r, randomColor, true);
+                    placedCount++;
+                    console.log('[DEBUG] Placed penalty hexagon', placedCount, 'of', PENALTY_COUNT);
+                    
+                    // Minimal effect - only for first and last
+                    if (piece && this.effectsManager && (i === 0 || i === PENALTY_COUNT - 1)) {
+                        const position = this.hexGrid.hexToPixel(availableHex.q, availableHex.r);
+                        this.effectsManager.createRippleEffect(position.x, position.y, this.hexGrid.colors[randomColor]);
+                    }
+                }
+            }, i * 100);
         }
         
-        // Rain effect - drop 7-10 random colored hexagons
-        this.rainRandomHexagons();
+        // Light camera shake
+        if (this.effectsManager) {
+            this.effectsManager.shakeCamera(0.2, 500);
+        }
         
-        // Also add surprise hexagons before new queue
+        // Generate new 3-piece queue after penalty placement
         setTimeout(() => {
-            this.addSurpriseHexagons();
+            console.log('[DEBUG] Generating new 3-piece queue after penalty');
+            this.colorQueue.generateQueue(); // This generates 3 new pieces
+            this.updateQueueDisplay();
+            console.log('[DEBUG] About to reset placement timer for new queue');
+            this.resetPlacementTimer();
+            console.log('[DEBUG] Placement timer reset completed for new queue');
+            
+            // Reset the guard
+            this.isProcessingTimeout = false;
+            console.log('[DEBUG] Timeout processing completed');
         }, 1000);
+    }
+    
+    
+    // DEPRECATED - DO NOT USE - These functions should never be called
+    addSurpriseHexagons(count = 3) {
+        console.warn('[WARNING] addSurpriseHexagons called but should not be used!');
+        return; // Do nothing
+    }
+    
+    rainRandomHexagons(count = 5) {
+        console.warn('[WARNING] rainRandomHexagons called but should not be used!');
+        return; // Do nothing
+    }
+    
+    addQueueCompletionPenalty() {
+        console.log('[DEBUG] Adding 7 penalty hexagons for queue completion');
         
+        const colors = Object.keys(this.hexGrid.colors);
+        const PENALTY_COUNT = 7;
+        
+        // Show notification
+        this.effectsManager.createFloatingText("QUEUE COMPLETE! +7 HEXAGONS", 0, 2, 0, 0xff6600);
+        
+        // Add exactly 7 penalty hexagons
+        for (let i = 0; i < PENALTY_COUNT; i++) {
+            setTimeout(() => {
+                const availableHex = this.hexGrid.getRandomAvailableHex();
+                if (availableHex) {
+                    const randomColor = colors[Math.floor(Math.random() * colors.length)];
+                    const piece = this.hexGrid.addColorPiece(availableHex.q, availableHex.r, randomColor, true);
+                    console.log('[DEBUG] Added queue completion penalty hexagon', i + 1, 'of', PENALTY_COUNT);
+                    
+                    if (piece && this.effectsManager && (i === 0 || i === PENALTY_COUNT - 1)) {
+                        const position = this.hexGrid.hexToPixel(availableHex.q, availableHex.r);
+                        this.effectsManager.createRippleEffect(position.x, position.y, this.hexGrid.colors[randomColor]);
+                    }
+                }
+            }, i * 150);
+        }
+        
+        // Generate new queue after penalty placement
         setTimeout(() => {
+            console.log('[DEBUG] Generating new queue after queue completion penalty');
             this.colorQueue.generateQueue();
             this.updateQueueDisplay();
             this.resetPlacementTimer();
-        }, 2000);
-    }
-    
-    addSurpriseHexagons() {
-        const colors = Object.keys(this.hexGrid.colors);
-        const surpriseCount = 7; // Exactly 7 surprise hexagons
-        
-        // Show surprise notification
-        if (this.effectsManager) {
-            this.effectsManager.createFloatingText("SURPRISE!", 0, 2, 0, 0x00ffff);
-        }
-        
-        for (let i = 0; i < surpriseCount; i++) {
-            setTimeout(() => {
-                const availableHex = this.hexGrid.getRandomAvailableHex();
-                if (availableHex) {
-                    const randomColor = colors[Math.floor(Math.random() * colors.length)];
-                    const piece = this.hexGrid.addColorPiece(availableHex.q, availableHex.r, randomColor, false);
-                    
-                    // Add sparkle effect for surprise pieces
-                    if (piece && this.effectsManager) {
-                        const position = this.hexGrid.hexToPixel(availableHex.q, availableHex.r);
-                        this.effectsManager.createStarBurst(position.x, 0.3, position.y, 0x00ffff);
-                    }
-                }
-            }, i * 80); // Quick placement
-        }
-        
-        // Show notification
-        this.uiManager.showSurpriseNotification();
-    }
-    
-    rainRandomHexagons() {
-        const colors = Object.keys(this.hexGrid.colors);
-        const rainCount = 7 + Math.floor(Math.random() * 4); // 7-10 pieces
-        
-        // Play rain sound effect if enabled
-        if (this.soundEnabled && this.effectsManager) {
-            this.effectsManager.createFloatingText("RAIN TIME!", 0, 3, 0, 0xffff00);
-        }
-        
-        for (let i = 0; i < rainCount; i++) {
-            setTimeout(() => {
-                const availableHex = this.hexGrid.getRandomAvailableHex();
-                if (availableHex) {
-                    const randomColor = colors[Math.floor(Math.random() * colors.length)];
-                    const piece = this.hexGrid.addColorPiece(availableHex.q, availableHex.r, randomColor, true); // true = isRainDrop
-                    
-                    // Add extra animation for rain effect
-                    if (piece && this.effectsManager) {
-                        const position = this.hexGrid.hexToPixel(availableHex.q, availableHex.r);
-                        this.effectsManager.createRippleEffect(position.x, position.y, this.hexGrid.colors[randomColor]);
-                        this.effectsManager.createStarBurst(position.x, 0.5, position.y, this.hexGrid.colors[randomColor]);
-                    }
-                }
-            }, i * 100); // Stagger the rain drops
-        }
-        
-        // Camera shake for dramatic effect
-        if (this.effectsManager) {
-            this.effectsManager.shakeCamera(0.3, 1000);
-        }
+        }, PENALTY_COUNT * 150 + 200);
     }
     
     resetPlacementTimer() {
+        console.log('[DEBUG] resetPlacementTimer called, setting time to', this.placementTime);
         this.currentPlacementTime = this.placementTime;
         this.uiManager.updatePlacementTimer(this.currentPlacementTime, this.placementTime);
+        console.log('[DEBUG] resetPlacementTimer completed, currentPlacementTime is now', this.currentPlacementTime);
     }
     
     onColorPlaced(hex, color) {
@@ -227,11 +338,21 @@ export class GameController {
             this.score += 10;
             this.uiManager.updateScore(this.score);
             
+            // Remove the placed piece from queue
+            if (this.colorQueue.pieces.length > 0) {
+                const removed = this.colorQueue.removePieceByColor(color);
+                if (removed) {
+                    this.updateQueueDisplay();
+                }
+            }
+            
+            // If all 3 pieces in queue are completed, add 7 penalty hexagons then generate new queue
             if (this.colorQueue.isEmpty()) {
-                this.score += 50;
-                this.colorQueue.generateQueue();
-                this.updateQueueDisplay();
-                this.resetPlacementTimer();
+                console.log('[DEBUG] All 3 pieces in queue completed - triggering penalty and new queue');
+                this.score += 50; // Bonus for completing queue
+                
+                // Add 7 penalty hexagons BEFORE generating new queue
+                this.addQueueCompletionPenalty();
             }
             
             return true;
@@ -247,13 +368,24 @@ export class GameController {
         
         const baseScore = 100;
         const comboMultiplier = Math.pow(1.5, this.combo - 1);
-        const points = Math.floor(baseScore * comboMultiplier);
+        const levelBonus = this.level * 10;
+        const points = Math.floor((baseScore + levelBonus) * comboMultiplier);
         
         this.score += points;
+        this.levelProgress += points;
         this.uiManager.updateScore(this.score);
+        
+        // Check for level up
+        if (this.levelProgress >= this.levelThreshold) {
+            this.levelUp();
+        }
         
         if (this.combo > 1) {
             this.uiManager.showCombo(this.combo);
+            // Add combo visualizer effect only for significant combos
+            if (this.combo <= 5 || this.combo % 2 === 0) { // Limit visualizer for performance
+                this.effectsManager.createComboVisualizer(Math.min(this.combo, 7), 0, 2, 0); // Cap at 7 for performance
+            }
         }
         
         this.effectsManager.createExplosion(0, 2, 0, color);
@@ -276,33 +408,64 @@ export class GameController {
         const container = document.getElementById('queue-container');
         container.innerHTML = '';
         
+        console.log('[DEBUG] Updating queue display with', this.colorQueue.pieces.length, 'pieces:', 
+                   this.colorQueue.pieces.map(p => p.color));
+        
         this.colorQueue.pieces.forEach((piece, index) => {
             const div = document.createElement('div');
             div.className = 'queue-item';
             div.setAttribute('data-color', piece.color);
             div.setAttribute('data-index', index);
             
+            console.log('[DEBUG] Creating queue item', index, 'with color', piece.color);
+            
             // Create hexagon SVG with solid colors matching game EXACTLY
             const colors = {
-                red: '#ff0000',      // Pure red
-                blue: '#0088ff',     // Bright blue
-                green: '#00ff00',    // Pure green
-                yellow: '#ffff00',   // Pure bright yellow
-                purple: '#cc00ff',   // Bright purple
-                orange: '#ff5500'    // More reddish orange for distinction
+                red: '#ff0000',       // Kırmızı
+                green: '#00ff00',     // Yeşil
+                blue: '#0000ff',      // Mavi
+                yellow: '#ffff00',    // Sarı
+                purple: '#800080',    // Mor
+                gray: '#808080',      // Gri
+                rainbow: 'url(#rainbow-gradient)' // Rainbow for joker
             };
             
-            const hexColor = colors[piece.color];
+            const hexColor = colors[piece.color] || '#ff0000'; // Fallback to red if color not found
             
-            div.innerHTML = `
-                <svg width="80" height="80" viewBox="0 0 80 80">
-                    <polygon points="40,10 64,22 64,58 40,70 16,58 16,22" 
-                             fill="${hexColor}" 
-                             stroke="rgba(0,0,0,0.3)" 
-                             stroke-width="1"
-                             opacity="0.9"/>
-                </svg>
-            `;
+            console.log('[DEBUG] Piece color:', piece.color, 'Hex color:', hexColor);
+            
+            let svgContent = `<svg width="80" height="80" viewBox="0 0 80 80">`;
+            
+            // Add rainbow gradient for joker pieces
+            if (piece.color === 'rainbow' || piece.isJoker) {
+                svgContent += `
+                    <defs>
+                        <linearGradient id="rainbow-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" style="stop-color:#ff0000;stop-opacity:1" />
+                            <stop offset="20%" style="stop-color:#ff8800;stop-opacity:1" />
+                            <stop offset="40%" style="stop-color:#ffff00;stop-opacity:1" />
+                            <stop offset="60%" style="stop-color:#00ff00;stop-opacity:1" />
+                            <stop offset="80%" style="stop-color:#0088ff;stop-opacity:1" />
+                            <stop offset="100%" style="stop-color:#cc00ff;stop-opacity:1" />
+                        </linearGradient>
+                    </defs>
+                `;
+            }
+            
+            svgContent += `
+                <polygon points="40,10 64,22 64,58 40,70 16,58 16,22" 
+                         fill="${hexColor}" 
+                         stroke="rgba(0,0,0,0.3)" 
+                         stroke-width="1"
+                         opacity="0.9"/>
+            </svg>`;
+            
+            div.innerHTML = svgContent;
+            
+            // Add special animation for rainbow pieces
+            if (piece.color === 'rainbow' || piece.isJoker) {
+                div.style.animation = 'rainbow-pulse 2s infinite';
+            }
             
             container.appendChild(div);
         });
@@ -321,12 +484,12 @@ export class GameController {
     
     getColorCSS(color, opacity = 1) {
         const colors = {
-            red: `rgba(255, 68, 68, ${opacity})`,
-            blue: `rgba(68, 68, 255, ${opacity})`,
-            green: `rgba(68, 255, 68, ${opacity})`,
-            yellow: `rgba(255, 255, 68, ${opacity})`,
-            purple: `rgba(255, 68, 255, ${opacity})`,
-            orange: `rgba(255, 136, 68, ${opacity})`
+            red: `rgba(255, 0, 0, ${opacity})`,
+            green: `rgba(0, 255, 0, ${opacity})`,
+            blue: `rgba(0, 0, 255, ${opacity})`,
+            yellow: `rgba(255, 255, 0, ${opacity})`,
+            purple: `rgba(128, 0, 128, ${opacity})`,
+            gray: `rgba(128, 128, 128, ${opacity})`
         };
         return colors[color] || `rgba(255, 255, 255, ${opacity})`;
     }
@@ -370,11 +533,29 @@ export class GameController {
     }
     
     endGame() {
+        // Immediately stop all timers
         clearInterval(this.gameTimerInterval);
         clearInterval(this.placementTimerInterval);
         clearTimeout(this.comboResetTimeout);
         
         this.gameState = 'gameover';
+        
+        // Stop music
+        if (this.soundManager) {
+            this.soundManager.stopBackgroundMusic();
+            this.soundManager.play('gameOver');
+        }
+        
+        // Show simple game over effect
+        this.effectsManager.createFloatingText("GAME OVER!", 0, 3, 0, 0xff0000);
+        this.effectsManager.shakeCamera(0.3, 500);
+        
+        // Check final achievements
+        if (this.achievementSystem) {
+            this.achievementSystem.checkAchievement('score', this.score);
+            const timeSurvived = this.difficultySettings[this.difficulty].gameTime - this.gameTime;
+            this.achievementSystem.checkAchievement('time_survived', timeSurvived);
+        }
         
         // Reset cursor state
         document.body.classList.remove('dragging');
@@ -390,12 +571,162 @@ export class GameController {
             localStorage.setItem('hexagonHighScore', this.highScore.toString());
         }
         
+        // Show game over screen
         this.uiManager.showGameOver({
             score: this.score,
             stacksCleared: this.stacksCleared,
             bestCombo: this.maxCombo,
             emptyHexagons: emptyHexagons
         });
+        
+        // Auto restart after 5 seconds
+        setTimeout(() => {
+            this.showGameOverNotification();
+        }, 1000);
+        
+        setTimeout(() => {
+            this.restartGame();
+        }, 5000);
+    }
+    
+    showGameOverNotification() {
+        const notification = document.createElement('div');
+        notification.id = 'restart-notification';
+        notification.style.cssText = `
+            position: fixed;
+            top: 70%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: linear-gradient(135deg, #ff4444, #ff6666);
+            color: white;
+            padding: 20px 40px;
+            border-radius: 20px;
+            font-size: 20px;
+            font-weight: bold;
+            z-index: 5000;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+            animation: pulse 1s infinite;
+        `;
+        notification.innerHTML = 'Restarting in 5 seconds...';
+        document.body.appendChild(notification);
+        
+        let countdown = 4;
+        const countdownInterval = setInterval(() => {
+            notification.innerHTML = `Restarting in ${countdown} seconds...`;
+            countdown--;
+            if (countdown < 0) {
+                clearInterval(countdownInterval);
+                if (document.getElementById('restart-notification')) {
+                    document.body.removeChild(notification);
+                }
+            }
+        }, 1000);
+    }
+    
+    // Removed triggerMeteorShower - no longer needed
+    
+    levelUp() {
+        this.level++;
+        this.levelProgress = 0;
+        this.levelThreshold = Math.floor(this.levelThreshold * 1.3); // Increase threshold
+        
+        // Show level up notification with optimized effects
+        this.uiManager.showLevelUpNotification(this.level);
+        this.uiManager.updateLevel(this.level);
+        this.effectsManager.createFloatingText(`LEVEL ${this.level}!`, 0, 3, 0, 0xffd700);
+        this.effectsManager.shakeCamera(0.3, 300);
+        
+        // Only show extra effects on milestone levels
+        if (this.level % 5 === 0) {
+            this.effectsManager.createFireworks(0, 5, 0);
+        } else if (this.level % 3 === 0) {
+            this.effectsManager.createMagicCircle(0, 0, 3, 0xffd700);
+        }
+        
+        // Give time bonus on level up
+        this.gameTime += 30;
+        this.uiManager.updateTimer(this.gameTime);
+        
+        // Speed up placement timer slightly
+        this.placementTime = Math.max(10, this.placementTime - 1);
+    }
+    
+    triggerBossEvent(type) {
+        switch(type) {
+            case 'storm':
+                this.effectsManager.createFloatingText('⚡ STORM INCOMING! ⚡', 0, 4, 0, 0x00ffff);
+                this.effectsManager.createParticleStorm(0, 5, 0, 0x00ffff, 50); // Reduced from 150 to 50 particles
+                this.effectsManager.shakeCamera(0.4, 1000); // Lighter shake
+                
+                // Add fewer hexagons during storm
+                for (let i = 0; i < 3; i++) { // Reduced from 5 to 3
+                    setTimeout(() => {
+                        const hex = this.hexGrid.getRandomAvailableHex();
+                        if (hex) {
+                            const colors = Object.keys(this.hexGrid.colors);
+                            const color = colors[Math.floor(Math.random() * colors.length)];
+                            this.hexGrid.addColorPiece(hex.q, hex.r, color, true);
+                            
+                            // Lightning only for first hex
+                            if (i === 0) {
+                                const pos = this.hexGrid.hexToPixel(hex.q, hex.r);
+                                this.effectsManager.createLightningStrike(pos.x, 10, pos.y, pos.x, 0, pos.y, 0x00ffff);
+                            }
+                        }
+                    }, i * 500);
+                }
+                break;
+                
+            case 'lightning':
+                this.effectsManager.createFloatingText('⚡ LIGHTNING STRIKE! ⚡', 0, 4, 0, 0xffff00);
+                
+                // Lightning clears random stacks
+                for (let i = 0; i < 3; i++) {
+                    setTimeout(() => {
+                        const filledHexes = [];
+                        this.hexGrid.hexagons.forEach((hex, key) => {
+                            const stack = this.hexGrid.colorStacks.get(key);
+                            if (stack && stack.length > 0) {
+                                filledHexes.push({ hex, key });
+                            }
+                        });
+                        
+                        if (filledHexes.length > 0) {
+                            const target = filledHexes[Math.floor(Math.random() * filledHexes.length)];
+                            const [q, r] = target.key.split(',').map(Number);
+                            const pos = this.hexGrid.hexToPixel(q, r);
+                            
+                            // Lightning effect
+                            this.effectsManager.createLightningStrike(pos.x, 10, pos.y, pos.x, 0, pos.y, 0xffff00);
+                            this.effectsManager.createEnergyWave(pos.x, pos.y);
+                            
+                            // Clear the stack
+                            const stack = this.hexGrid.colorStacks.get(target.key);
+                            if (stack) {
+                                stack.forEach(item => {
+                                    this.hexGrid.animateRemoval(item.piece);
+                                });
+                                this.hexGrid.colorStacks.set(target.key, []);
+                            }
+                        }
+                    }, i * 500);
+                }
+                break;
+                
+            case 'chaos':
+                this.effectsManager.createFloatingText('🌀 CHAOS MODE! 🌀', 0, 4, 0, 0xff00ff);
+                // Magic circle removed for performance
+                
+                // Visual chaos effect - lighter
+                this.effectsManager.shakeCamera(0.5, 800);
+                this.placementTime = Math.max(10, this.placementTime - 3); // More reasonable speed increase
+                break;
+        }
+        
+        // Play boss sound
+        if (this.soundManager) {
+            this.soundManager.play('warning');
+        }
     }
     
     updateSoundButton() {

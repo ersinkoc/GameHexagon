@@ -172,6 +172,9 @@ class HexagonGame {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
+    // Expose game instance globally for challenge system
+    window.hexagonGame = null;
+    
     window.gsap = {
         to: (target, options) => {
             const duration = (options.duration || 1) * 1000;
@@ -239,5 +242,5 @@ window.addEventListener('DOMContentLoaded', () => {
         }
     };
     
-    new HexagonGame();
+    window.hexagonGame = new HexagonGame();
 });

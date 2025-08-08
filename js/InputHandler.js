@@ -40,13 +40,21 @@ export class InputHandler {
         // Don't allow dragging if already placed
         if (target.classList.contains('placed')) return;
         
-        // Get all non-placed items
-        const nonPlacedItems = Array.from(document.querySelectorAll('.queue-item:not(.placed)'));
-        const actualIndex = nonPlacedItems.indexOf(target);
+        // Get the data-index from the DOM element
+        const domIndex = parseInt(target.getAttribute('data-index') || '0');
+        console.log('[DEBUG] Mouse down on queue item with DOM index:', domIndex);
         
-        if (actualIndex >= 0 && actualIndex < this.colorQueue.pieces.length) {
-            // Use actual index and let startDragFromQueue get the color from the piece
-            this.startDragFromQueue(actualIndex, null, event.clientX, event.clientY);
+        // Find the corresponding piece in the queue array
+        if (domIndex >= 0 && domIndex < this.colorQueue.pieces.length) {
+            const piece = this.colorQueue.pieces[domIndex];
+            if (piece) {
+                console.log('[DEBUG] Found piece in queue:', piece.color, 'at index', domIndex);
+                this.startDragFromQueue(domIndex, piece.color, event.clientX, event.clientY);
+            } else {
+                console.log('[DEBUG] No piece found at index', domIndex);
+            }
+        } else {
+            console.log('[DEBUG] Invalid index', domIndex, 'queue length:', this.colorQueue.pieces.length);
         }
     }
     
@@ -58,27 +66,40 @@ export class InputHandler {
         
         if (!target || target.classList.contains('placed')) return;
         
-        // Get all non-placed items
-        const nonPlacedItems = Array.from(document.querySelectorAll('.queue-item:not(.placed)'));
-        const actualIndex = nonPlacedItems.indexOf(target);
+        // Get the data-index from the DOM element
+        const domIndex = parseInt(target.getAttribute('data-index') || '0');
+        console.log('[DEBUG] Touch start on queue item with DOM index:', domIndex);
         
-        if (actualIndex >= 0 && actualIndex < this.colorQueue.pieces.length) {
-            event.preventDefault();
-            this.startDragFromQueue(actualIndex, null, touch.clientX, touch.clientY);
+        // Find the corresponding piece in the queue array
+        if (domIndex >= 0 && domIndex < this.colorQueue.pieces.length) {
+            const piece = this.colorQueue.pieces[domIndex];
+            if (piece) {
+                console.log('[DEBUG] Found piece in queue:', piece.color, 'at index', domIndex);
+                event.preventDefault();
+                this.startDragFromQueue(domIndex, piece.color, touch.clientX, touch.clientY);
+            }
         }
     }
     
     startDragFromQueue(index, color, clientX, clientY) {
         const piece = this.colorQueue.pieces[index];
-        if (!piece) return;
+        if (!piece) {
+            console.log('[DEBUG] No piece found at index', index);
+            return;
+        }
         
         this.isDragging = true;
         this.draggedPieceIndex = index;
-        this.draggedColor = piece.color; // Use the actual piece color
+        this.draggedColor = color || piece.color; // Use passed color or piece color
         
-        // Get the specific dragged element from non-placed items
-        const nonPlacedItems = document.querySelectorAll('.queue-item:not(.placed)');
-        this.draggedQueueItem = nonPlacedItems[index];
+        console.log('[DEBUG] Starting drag for', this.draggedColor, 'at index', index);
+        
+        // Get the specific queue item by data-index
+        this.draggedQueueItem = document.querySelector(`.queue-item[data-index="${index}"]`);
+        if (!this.draggedQueueItem) {
+            console.log('[DEBUG] Could not find DOM element for index', index);
+            return;
+        }
         
         // Disable camera controls while dragging
         if (this.gameController.game && this.gameController.game.controls) {
@@ -140,26 +161,19 @@ export class InputHandler {
         }
         
         if (placementSuccess) {
+            console.log('[DEBUG] Piece placed successfully, color:', this.draggedColor, 'index:', this.draggedPieceIndex);
+            
             // Mark the specific dragged item as placed
             if (this.draggedQueueItem) {
                 this.draggedQueueItem.classList.add('placed');
                 this.draggedQueueItem.style.pointerEvents = 'none';
                 this.draggedQueueItem.style.opacity = '0.2';
+                console.log('[DEBUG] UI item marked as placed');
             }
             
-            // Remove the correct piece from the queue
-            this.colorQueue.removePiece(this.draggedPieceIndex);
-            
-            if (this.colorQueue.isEmpty()) {
-                // Add surprise hexagons before new queue
-                this.gameController.addSurpriseHexagons();
-                
-                setTimeout(() => {
-                    this.colorQueue.generateQueue();
-                    this.gameController.updateQueueDisplay();
-                    this.gameController.resetPlacementTimer();
-                }, 1000);
-            }
+            // GameController.onColorPlaced already removes the piece using removePieceByColor
+            // So we don't need to remove it here again
+            console.log('[DEBUG] Queue now has', this.colorQueue.pieces.length, 'pieces remaining');
         } else {
             // Reset only if not placed
             const queueItems = document.querySelectorAll('.queue-item');
@@ -252,12 +266,12 @@ export class InputHandler {
         this.dragIndicator.className = 'drag-indicator';
         
         const colors = {
-            red: '#ff0000',      // Pure red
-            blue: '#0088ff',     // Bright blue
-            green: '#00ff00',    // Pure green
-            yellow: '#ffff00',   // Pure bright yellow
-            purple: '#cc00ff',   // Bright purple
-            orange: '#ff5500'    // More reddish orange for distinction
+            red: '#ff0000',       // Kırmızı
+            green: '#00ff00',     // Yeşil
+            blue: '#0000ff',      // Mavi
+            yellow: '#ffff00',    // Sarı
+            purple: '#800080',    // Mor
+            gray: '#808080'       // Gri
         };
         
         const hexColor = colors[color] || colors.red;

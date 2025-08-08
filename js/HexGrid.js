@@ -9,12 +9,12 @@ export class HexGrid {
         this.colorStacks = new Map();
         
         this.colors = {
-            red: 0xff0000,      // Pure red
-            blue: 0x0088ff,     // Bright blue
-            green: 0x00ff00,    // Pure green
-            yellow: 0xffff00,   // Pure bright yellow
-            purple: 0xcc00ff,   // Bright purple
-            orange: 0xff5500    // More reddish orange for distinction
+            red: 0xff0000,       // Kırmızı
+            green: 0x00ff00,     // Yeşil
+            blue: 0x0000ff,      // Mavi
+            yellow: 0xffff00,    // Sarı
+            purple: 0x800080,    // Mor
+            gray: 0x808080       // Gri - hiçbirine benzemiyor
         };
         
         this.hexGeometry = this.createHexGeometry();
@@ -188,8 +188,8 @@ export class HexGrid {
         const hex = this.hexagons.get(key);
         if (!hex || hex.locked) return null;
         
-        // Maximum 10 pieces per stack - then lock and destroy
-        if (stack.length >= 10) {
+        // Maximum 15 pieces per stack - more forgiving
+        if (stack.length >= 15) {
             this.lockAndDestroyHexagon(q, r);
             return null;
         }
@@ -206,10 +206,10 @@ export class HexGrid {
         const material = new THREE.MeshPhongMaterial({
             color: colorHex,
             emissive: colorHex,
-            emissiveIntensity: 0.2,
+            emissiveIntensity: 0.3,  // Daha parlak, daha net
             shininess: 100,
             transparent: true,
-            opacity: 0.9
+            opacity: 0.95  // Daha az şeffaf, daha net görünüm
         });
         
         const piece = new THREE.Mesh(geometry, material);
@@ -221,7 +221,8 @@ export class HexGrid {
             position.y
         );
         
-        // No rotation needed for flat-top hexagons
+        // Set proper hexagon rotation - flat-top hexagons should be at 0 rotation
+        piece.rotation.y = 0; // Ensure proper hexagon orientation
         
         piece.userData = { color, stackIndex: stack.length };
         
@@ -231,8 +232,8 @@ export class HexGrid {
         
         this.animatePiecePlacement(piece, isRainDrop);
         
-        // Check if stack is full (10 pieces) - lock and destroy
-        if (stack.length === 10) {
+        // Check if stack is full (15 pieces) - lock and destroy
+        if (stack.length === 15) {
             setTimeout(() => {
                 this.lockAndDestroyHexagon(q, r);
             }, 500);
@@ -246,38 +247,93 @@ export class HexGrid {
     }
     
     animatePiecePlacement(piece, isRainDrop = false) {
-        const startY = isRainDrop ? piece.position.y + 8 : piece.position.y + 3;
+        const startY = isRainDrop ? piece.position.y + 10 : piece.position.y + 3;
         const targetY = piece.position.y;
         piece.position.y = startY;
         
-        const duration = isRainDrop ? 600 : 300;
+        const duration = isRainDrop ? 800 : 400;
         const startTime = Date.now();
         
-        // Add rotation for rain effect
+        // Rain drops start with random rotation but end with proper hexagon orientation
         const startRotation = isRainDrop ? Math.random() * Math.PI * 2 : 0;
         piece.rotation.y = startRotation;
+        
+        // Add slight random horizontal offset for more natural falling
+        const startX = piece.position.x;
+        const startZ = piece.position.z;
+        if (isRainDrop) {
+            piece.position.x += (Math.random() - 0.5) * 1.5;
+            piece.position.z += (Math.random() - 0.5) * 1.5;
+        }
         
         const animate = () => {
             const elapsed = Date.now() - startTime;
             const progress = Math.min(elapsed / duration, 1);
             
-            // Bounce effect for rain drops
-            const easeProgress = isRainDrop ? 
-                1 - Math.pow(1 - progress, 2) * Math.cos(progress * Math.PI * 2) * 0.1 :
-                1 - Math.pow(1 - progress, 3);
+            // Enhanced bounce effect for rain drops with multiple bounces
+            let easeProgress;
+            if (isRainDrop) {
+                // Create bouncing effect with decreasing amplitude
+                const bounceIntensity = 0.3 * (1 - progress);
+                const bounceFreq = 6;
+                easeProgress = progress + Math.sin(progress * Math.PI * bounceFreq) * bounceIntensity;
+                easeProgress = Math.max(0, Math.min(1, easeProgress));
+            } else {
+                easeProgress = 1 - Math.pow(1 - progress, 3);
+            }
             
             piece.position.y = startY + (targetY - startY) * easeProgress;
             
-            const scale = 0.5 + 0.5 * easeProgress;
+            // Return to original position horizontally
+            if (isRainDrop) {
+                const positionProgress = Math.pow(progress, 2);
+                piece.position.x = piece.position.x + (startX - piece.position.x) * positionProgress * 0.1;
+                piece.position.z = piece.position.z + (startZ - piece.position.z) * positionProgress * 0.1;
+            }
+            
+            // Scale animation with slight overshoot
+            const scaleProgress = Math.min(progress * 1.2, 1);
+            const scale = 0.3 + 0.7 * scaleProgress;
             piece.scale.set(scale, scale, scale);
             
-            // Spin while falling if rain drop
+            // Rotation: spin while falling but land in proper hexagon orientation
             if (isRainDrop) {
-                piece.rotation.y = startRotation + progress * Math.PI;
+                // Gradually slow down rotation to land flat
+                const rotationProgress = Math.pow(progress, 0.5);
+                const currentRotation = startRotation * (1 - rotationProgress);
+                piece.rotation.y = currentRotation;
             }
             
             if (progress < 1) {
                 requestAnimationFrame(animate);
+            } else {
+                // Final adjustments - ensure perfect positioning and orientation
+                piece.position.x = startX;
+                piece.position.z = startZ;
+                piece.position.y = targetY;
+                piece.scale.set(1, 1, 1);
+                piece.rotation.y = 0; // Always end with proper hexagon orientation
+                
+                // Add a subtle settling animation
+                if (isRainDrop) {
+                    setTimeout(() => {
+                        piece.scale.set(1.1, 0.9, 1.1);
+                        setTimeout(() => {
+                            const returnToNormal = () => {
+                                const scale = piece.scale.x;
+                                const newScale = scale + (1 - scale) * 0.3;
+                                piece.scale.set(newScale, 1 + (1 - newScale) * 0.5, newScale);
+                                
+                                if (Math.abs(newScale - 1) > 0.01) {
+                                    requestAnimationFrame(returnToNormal);
+                                } else {
+                                    piece.scale.set(1, 1, 1);
+                                }
+                            };
+                            returnToNormal();
+                        }, 50);
+                    }, 50);
+                }
             }
         };
         
@@ -350,8 +406,8 @@ export class HexGrid {
         
         const stack = this.colorStacks.get(key);
         
-        // Can't place if stack is full (10 pieces)
-        if (stack && stack.length >= 10) return false;
+        // Can't place if stack is full (15 pieces)
+        if (stack && stack.length >= 15) return false;
         
         // Otherwise, can always place
         return true;
@@ -491,8 +547,8 @@ export class HexGrid {
         
         this.hexagons.forEach((hex, key) => {
             const stack = this.colorStacks.get(key);
-            // Only hexagons with less than 10 pieces
-            if (!stack || stack.length < 10) {
+            // Only hexagons with less than 15 pieces and not locked
+            if (!hex.locked && (!stack || stack.length < 15)) {
                 available.push(hex);
             }
         });
@@ -501,6 +557,7 @@ export class HexGrid {
     }
     
     reset() {
+        // Clear all color pieces
         this.colorStacks.forEach(stack => {
             stack.forEach(item => {
                 this.scene.remove(item.piece);
@@ -509,9 +566,30 @@ export class HexGrid {
             });
         });
         
-        this.colorStacks.clear();
-        this.hexagons.forEach((hex, key) => {
-            this.colorStacks.set(key, []);
+        // Rebuild the entire grid from scratch
+        this.hexagons.forEach(hex => {
+            if (hex.mesh) {
+                this.scene.remove(hex.mesh);
+                hex.mesh.geometry.dispose();
+                hex.mesh.material.dispose();
+            }
+            if (hex.outline) {
+                this.scene.remove(hex.outline);
+                hex.outline.geometry.dispose();
+                hex.outline.material.dispose();
+            }
         });
+        
+        // Remove the old grid group
+        if (this.gridGroup) {
+            this.scene.remove(this.gridGroup);
+        }
+        
+        // Clear all references
+        this.hexagons.clear();
+        this.colorStacks.clear();
+        
+        // Recreate the entire grid
+        this.createGrid();
     }
 }

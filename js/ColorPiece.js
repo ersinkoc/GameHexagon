@@ -225,14 +225,14 @@ export class ColorQueue {
         this.scene = scene;
         this.camera = camera;
         this.pieces = [];
-        this.colors = ['red', 'blue', 'green', 'yellow', 'purple', 'orange'];
+        this.colors = ['red', 'green', 'blue', 'yellow', 'purple', 'gray'];
         this.colorValues = {
-            red: 0xff0000,      // Pure red
-            blue: 0x0088ff,     // Bright blue
-            green: 0x00ff00,    // Pure green
-            yellow: 0xffff00,   // Pure bright yellow
-            purple: 0xcc00ff,   // Bright purple
-            orange: 0xff5500    // More reddish orange for distinction
+            red: 0xff0000,       // Kırmızı
+            green: 0x00ff00,     // Yeşil
+            blue: 0x0000ff,      // Mavi
+            yellow: 0xffff00,    // Sarı
+            purple: 0x800080,    // Mor
+            gray: 0x808080       // Gri - hiçbirine benzemiyor
         };
         
         this.queueSize = 3;
@@ -242,19 +242,46 @@ export class ColorQueue {
     generateQueue() {
         this.clearQueue();
         
+        console.log('[DEBUG] Available colors:', this.colors);
+        console.log('[DEBUG] Color values:', this.colorValues);
+        
         for (let i = 0; i < this.queueSize; i++) {
             const randomColor = this.colors[Math.floor(Math.random() * this.colors.length)];
+            const colorHex = this.colorValues[randomColor];
+            
+            console.log('[DEBUG] Generated color:', randomColor, 'Hex value:', colorHex);
+            
             // Just store the color data, no 3D mesh
             this.pieces.push({
                 color: randomColor,
-                colorHex: this.colorValues[randomColor]
+                colorHex: colorHex
             });
         }
+        
+        console.log('[DEBUG] Generated queue pieces:', this.pieces);
     }
     
     removePiece(index) {
         if (index >= 0 && index < this.pieces.length) {
+            console.log('[DEBUG] Removing piece at index', index, 'color:', this.pieces[index].color);
             this.pieces.splice(index, 1);
+            console.log('[DEBUG] Queue now has', this.pieces.length, 'pieces remaining');
+        }
+    }
+    
+    removePieceByColor(color) {
+        console.log('[DEBUG] Trying to remove piece by color:', color);
+        console.log('[DEBUG] Current queue pieces:', this.pieces.map(p => p.color));
+        
+        const index = this.pieces.findIndex(p => p.color === color);
+        if (index !== -1) {
+            console.log('[DEBUG] Found piece', color, 'at index', index, '- removing it');
+            this.pieces.splice(index, 1);
+            console.log('[DEBUG] Queue after removal:', this.pieces.map(p => p.color));
+            return true;
+        } else {
+            console.log('[DEBUG] Could not find piece with color', color, 'in queue!');
+            return false;
         }
     }
     
@@ -273,20 +300,12 @@ export class ColorQueue {
     }
     
     autoPlace(hexGrid) {
-        const piecesToPlace = [...this.pieces];
+        console.warn('[WARNING] ColorQueue.autoPlace() called - this should NOT happen during timeout!');
+        console.log('[DEBUG] ColorQueue had', this.pieces.length, 'pieces to auto-place');
         
-        piecesToPlace.forEach((piece, index) => {
-            setTimeout(() => {
-                // Just place randomly on any available hex
-                const availableHex = hexGrid.getRandomAvailableHex();
-                
-                if (availableHex) {
-                    hexGrid.addColorPiece(availableHex.q, availableHex.r, piece.color);
-                }
-            }, index * 200);
-        });
-        
-        // Clear the queue after placing
+        // DO NOT place any pieces - just clear the queue
+        // Only GameController.autoPlaceColors() should handle timeout penalty
         this.pieces = [];
+        console.log('[DEBUG] ColorQueue cleared without placing pieces');
     }
 }

@@ -3,6 +3,7 @@ export class UIManager {
         this.scoreElement = document.getElementById('score');
         this.highScoreElement = document.getElementById('high-score');
         this.timerElement = document.getElementById('timer');
+        this.levelElement = document.getElementById('level');
         this.comboDisplay = document.getElementById('combo-display');
         this.menuScreen = document.getElementById('menu-screen');
         this.gameOverScreen = document.getElementById('game-over-screen');
@@ -55,6 +56,13 @@ export class UIManager {
         if (score > 0 && score === this.targetScore) {
             this.pulseElement(this.highScoreElement);
             this.createHighScoreNotification();
+        }
+    }
+    
+    updateLevel(level) {
+        if (this.levelElement) {
+            this.levelElement.textContent = level.toString();
+            this.pulseElement(this.levelElement);
         }
     }
     
@@ -372,6 +380,81 @@ export class UIManager {
         }, 2000);
     }
     
+    showLevelUpNotification(level) {
+        const notification = document.createElement('div');
+        notification.className = 'level-up-notification';
+        notification.innerHTML = `
+            <div class="level-icon">⭐</div>
+            <div class="level-text">LEVEL ${level}</div>
+            <div class="level-bonus">+30 seconds!</div>
+        `;
+        notification.style.cssText = `
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%) scale(0);
+            background: linear-gradient(135deg, #ffd700, #ffa500);
+            color: #333;
+            padding: 25px 40px;
+            border-radius: 25px;
+            font-size: 28px;
+            font-weight: bold;
+            box-shadow: 0 15px 50px rgba(255, 215, 0, 0.6);
+            z-index: 3000;
+            text-align: center;
+            animation: levelUpAnimation 2s ease-out;
+        `;
+        
+        const style = document.createElement('style');
+        style.textContent = `
+            @keyframes levelUpAnimation {
+                0% {
+                    transform: translate(-50%, -50%) scale(0) rotate(-360deg);
+                    opacity: 0;
+                }
+                30% {
+                    transform: translate(-50%, -50%) scale(1.3) rotate(10deg);
+                    opacity: 1;
+                }
+                50% {
+                    transform: translate(-50%, -50%) scale(0.9) rotate(-5deg);
+                }
+                70% {
+                    transform: translate(-50%, -50%) scale(1.05) rotate(2deg);
+                }
+                90% {
+                    transform: translate(-50%, -50%) scale(1) rotate(0deg);
+                    opacity: 1;
+                }
+                100% {
+                    transform: translate(-50%, -50%) scale(1) rotate(0deg);
+                    opacity: 0;
+                }
+            }
+            .level-icon {
+                font-size: 50px;
+                margin-bottom: 10px;
+                animation: spin 1s linear infinite;
+            }
+            .level-bonus {
+                font-size: 18px;
+                color: #555;
+                margin-top: 10px;
+            }
+            @keyframes spin {
+                from { transform: rotate(0deg); }
+                to { transform: rotate(360deg); }
+            }
+        `;
+        document.head.appendChild(style);
+        document.body.appendChild(notification);
+        
+        setTimeout(() => {
+            document.body.removeChild(notification);
+            document.head.removeChild(style);
+        }, 2000);
+    }
+    
     showTutorial() {
         const tutorial = document.createElement('div');
         tutorial.className = 'tutorial-overlay';
@@ -398,6 +481,18 @@ export class UIManager {
                     <div class="tutorial-step">
                         <span class="step-number">5</span>
                         <p>Keep the board as full as possible to maximize your score!</p>
+                    </div>
+                    <div class="tutorial-step">
+                        <span class="step-number">6</span>
+                        <p>Use power-ups strategically - they cost points but can save you!</p>
+                    </div>
+                    <div class="tutorial-step">
+                        <span class="step-number">7</span>
+                        <p>Complete achievements to earn bonus points and unlock rewards!</p>
+                    </div>
+                    <div class="tutorial-step">
+                        <span class="step-number">8</span>
+                        <p>Build combos and level up for score multipliers!</p>
                     </div>
                 </div>
                 <button class="close-tutorial">Got it!</button>
